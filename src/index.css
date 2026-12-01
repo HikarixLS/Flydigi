@@ -1,0 +1,78 @@
+@import "tailwindcss";
+
+@theme {
+  --font-sans: "Inter", system-ui, -apple-system, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
+  --color-dune-bg: #0B0E14;
+  --color-dune-card: #151A23;
+  --color-dune-border: #232B38;
+  --color-dune-gold: #D9B382;
+  --color-dune-gold-dim: #A68459;
+}
+
+@layer base {
+  body {
+    font-family: var(--font-sans);
+    background-color: #0B0E14;
+    color: #F1F5F9;
+    overflow-x: hidden;
+  }
+}
+
+/* Thanh cuộn tùy chỉnh phong cách Gaming Dark */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+::-webkit-scrollbar-track {
+  background: #0B0E14;
+}
+
+::-webkit-scrollbar-thumb {
+  background: #2A3444;
+  border-radius: 3px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: #D9B382;
+}
+
+/* Thanh trượt Range Slider tùy chỉnh */
+input[type="range"].dune-slider {
+  -webkit-appearance: none;
+  appearance: none;
+  height: 6px;
+  background: #1F2633;
+  border-radius: 9999px;
+  outline: none;
+  border: 1px solid #2A3444;
+}
+
+input[type="range"].dune-slider::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  background: #D9B382;
+  cursor: pointer;
+  border: 2px solid #0B0E14;
+  box-shadow: 0 0 8px rgba(217, 179, 130, 0.45);
+  transition: transform 0.12s ease, background-color 0.12s ease;
+}
+
+input[type="range"].dune-slider::-webkit-slider-thumb:hover {
+  transform: scale(1.15);
+  background: #E8C99B;
+}
+
+input[type="range"].dune-slider::-moz-range-thumb {
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  background: #D9B382;
+  cursor: pointer;
+  border: 2px solid #0B0E14;
+  box-shadow: 0 0 8px rgba(217, 179, 130, 0.45);
+}
