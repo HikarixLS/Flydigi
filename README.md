@@ -10,14 +10,14 @@
 - **Thước đo cò Hall Effect 255 mức:** Hiển thị trực tiếp giá trị `0–255` song song với phần trăm `0.0%–100.0%` cho `LT` và `RT`.
 - **Đo Polling Rate & Độ trễ đầu vào trực tiếp:** Đo chu kỳ phản hồi thực tế (`Hz` và `ms`) bằng `performance.now()`, hỗ trợ kiểm chứng kết nối USB-C (`500Hz`), Dongle 2.4GHz (`400Hz`) và Bluetooth 5.3 (`125Hz`).
 
-### 2. Rung Đồng Bộ Theo Nhịp Nhạc (Web Audio API + Dual-Rumble)
+### 2. Rung Đồng Bộ Theo Nhịp Bass (Bass-Only Music Rumble)
 - **3 nguồn đầu vào âm thanh:**
   - **File nhạc từ máy:** Hỗ trợ kéo-thả/chọn `.mp3`, `.wav`, `.ogg`, `.flac` kèm trình phát đầy đủ (Play/Pause, tua thời gian, âm lượng).
   - **Âm thanh Tab trình duyệt:** Thu âm thanh trực tiếp từ YouTube, Spotify, Zing MP3... qua `getDisplayMedia` (tự động giải phóng track video để tiết kiệm CPU/GPU).
   - **Micro:** Thu âm loa ngoài qua `getUserMedia`.
-- **Visualizer sóng âm 60fps & VU Meter:** Hiển thị phổ tần số FFT (`fftSize = 512`) và 2 thanh VU Meter riêng cho Motor Trái (Strong) và Motor Phải (Weak).
-- **Thuật toán tách dải & Noise Gate:** Tách Bass (`20–140Hz`) cho motor trái và Mid/Treble (`150–2000Hz`) cho motor phải với đường cong lũy thừa `Math.pow(value, 1.8) * Gain`.
-- **Preset 1-click & 4 thanh trượt tinh chỉnh:** *EDM / Vinahouse*, *Rock / Metal*, *Pop / Acoustic*, *Tắt rung (Pause Rumble)*.
+- **Chỉ tách dải Bass (20Hz – 80~180Hz) & loại bỏ Mid/Treble:** Dùng `AnalyserNode` (`fftSize = 512`, `smoothingTimeConstant = 0.55`) để chỉ lấy năng lượng dải siêu trầm/trầm đưa vào **Motor Trái (`strongMagnitude`)**, mặc định tắt Motor Phải (`weakMagnitude = 0`) nhằm triệt tiêu rung rè từ vocal/hi-hat (kèm công tắc tùy chọn *Cộng hưởng thêm Motor Phải theo nhịp Bass*).
+- **Visualizer Bass 60fps & Bass VU Meter:** Tô sáng vùng Bass đang kích hoạt rung (`#D9B382`) với vạch cắt tần số rõ ràng và làm mờ dải Mid/Treble bị loại bỏ.
+- **Preset 1-click & 4 bộ điều khiển tinh chỉnh:** *Vinahouse / EDM Punch*, *Deep Sub-Bass / Trap*, *Pop / Acoustic Kick*, *Tắt rung (Pause Rumble)*.
 
 ### 3. Test Motor Rung Thủ Công (Manual Dual-Rumble)
 - Kiểm tra độc lập **Motor Trái / Nặng (Strong)** (`0–100%`), **Motor Phải / Nhẹ (Weak)** (`0–100%`), **Thời gian rung** (`100–3000ms`), và **Kiểu Xung Nhịp (Pulse Pattern)**.

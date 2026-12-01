@@ -18,7 +18,7 @@ const TABS = [
   },
   {
     id: 'rhythm',
-    label: 'Rung Theo Nhịp Nhạc',
+    label: 'Rung Theo Nhịp Bass',
     icon: Music,
   },
   {

@@ -12,6 +12,7 @@ import {
   VibrateOff,
   Sparkles,
   Info,
+  Zap,
 } from 'lucide-react';
 import {
   getActiveGamepad,
@@ -19,30 +20,28 @@ import {
   resetGamepadVibration,
 } from '../utils/gamepadHelpers';
 
-const RHYTHM_PRESETS = {
-  edm: {
-    id: 'edm',
-    label: 'EDM / Vinahouse',
-    bassThreshold: 55,
-    bassGain: 165,
-    trebleThreshold: 50,
-    trebleGain: 45,
+// Bộ Preset tối ưu riêng cho dải Bass
+const BASS_PRESETS = {
+  vinahouse: {
+    id: 'vinahouse',
+    label: 'Vinahouse / EDM Punch',
+    bassCutoff: 130,
+    bassThreshold: 50,
+    bassGain: 150,
   },
-  rock: {
-    id: 'rock',
-    label: 'Rock / Metal',
+  trap: {
+    id: 'trap',
+    label: 'Deep Sub-Bass / Trap',
+    bassCutoff: 100,
     bassThreshold: 40,
-    bassGain: 120,
-    trebleThreshold: 32,
-    trebleGain: 110,
+    bassGain: 140,
   },
   pop: {
     id: 'pop',
-    label: 'Pop / Acoustic',
-    bassThreshold: 28,
-    bassGain: 95,
-    trebleThreshold: 24,
-    trebleGain: 85,
+    label: 'Pop / Acoustic Kick',
+    bassCutoff: 150,
+    bassThreshold: 25,
+    bassGain: 110,
   },
 };
 
@@ -64,13 +63,13 @@ export default function TabRhythmRumble({ gamepadIndex }) {
   const [statusError, setStatusError] = useState('');
   const [volume, setVolume] = useState(0.85);
 
-  // Trạng thái Preset & 4 thanh trượt tinh chỉnh
+  // Trạng thái Preset & 4 bộ điều khiển tinh chỉnh Bass
   const [activePreset, setActivePreset] = useState('default');
   const [isRumblePaused, setIsRumblePaused] = useState(false);
   const [bassThreshold, setBassThreshold] = useState(45);
-  const [bassGain, setBassGain] = useState(120);
-  const [trebleThreshold, setTrebleThreshold] = useState(35);
-  const [trebleGain, setTrebleGain] = useState(80);
+  const [bassGain, setBassGain] = useState(130);
+  const [bassCutoff, setBassCutoff] = useState(140);
+  const [dualBassBoost, setDualBassBoost] = useState(false);
 
   // Refs cho Web Audio & vòng lặp 60fps (Zero-Lag)
   const audioElRef = useRef(null);
@@ -81,22 +80,21 @@ export default function TabRhythmRumble({ gamepadIndex }) {
   const activeStreamRef = useRef(null);
   const objectUrlRef = useRef(null);
 
-  // Refs cho Canvas & VU Meter & Thanh tua thời gian
+  // Refs cho Canvas, Bass VU Meter & Thanh tua thời gian
   const spectrumCanvasRef = useRef(null);
   const strongVuBarRef = useRef(null);
   const strongVuTextRef = useRef(null);
-  const weakVuBarRef = useRef(null);
-  const weakVuTextRef = useRef(null);
+  const bassRawTextRef = useRef(null);
   const seekBarRef = useRef(null);
   const currentTimeRef = useRef(null);
   const durationTimeRef = useRef(null);
 
-  // Đồng bộ tham số DSP vào ref để vòng lặp rAF đọc tức thì không cần restart effect
+  // Đồng bộ tham số DSP vào ref để vòng lặp rAF đọc tức thì không gây re-render
   const dspParamsRef = useRef({
     bassThreshold: 45,
-    bassGain: 120,
-    trebleThreshold: 35,
-    trebleGain: 80,
+    bassGain: 130,
+    bassCutoff: 140,
+    dualBassBoost: false,
     isRumblePaused: false,
     gamepadIndex,
   });
@@ -105,23 +103,23 @@ export default function TabRhythmRumble({ gamepadIndex }) {
     dspParamsRef.current = {
       bassThreshold,
       bassGain,
-      trebleThreshold,
-      trebleGain,
+      bassCutoff,
+      dualBassBoost,
       isRumblePaused,
       gamepadIndex,
     };
   }, [
     bassThreshold,
     bassGain,
-    trebleThreshold,
-    trebleGain,
+    bassCutoff,
+    dualBassBoost,
     isRumblePaused,
     gamepadIndex,
   ]);
 
   /**
-   * Khởi tạo AudioContext + AnalyserNode (fftSize = 512, smoothing = 0.6)
-   * và đảm bảo gọi resume() sau tương tác người dùng.
+   * Khởi tạo AudioContext + AnalyserNode (fftSize = 512, smoothingTimeConstant = 0.55)
+   * để phản hồi nhanh với cú đánh trống kick và gọi resume() khi có tương tác người dùng.
    */
   const ensureAudioEngine = useCallback(async () => {
     if (!audioCtxRef.current) {
@@ -129,7 +127,7 @@ export default function TabRhythmRumble({ gamepadIndex }) {
       const ctx = new AudioCtx();
       const analyser = ctx.createAnalyser();
       analyser.fftSize = 512;
-      analyser.smoothingTimeConstant = 0.6;
+      analyser.smoothingTimeConstant = 0.55;
       audioCtxRef.current = ctx;
       analyserRef.current = analyser;
     }
@@ -144,7 +142,8 @@ export default function TabRhythmRumble({ gamepadIndex }) {
   }, []);
 
   /**
-   * Dọn dẹp toàn bộ nguồn MediaStream (Tab/Mic), tạm dừng file nhạc và ngắt rung tay cầm.
+   * Dọn dẹp triệt để MediaStreamSource cũ, dừng các track Micro/Tab đang mở
+   * và ngắt rung hoàn toàn trên tay cầm.
    */
   const cleanupAudioSources = useCallback((stopFileAudio = true) => {
     if (streamSourceRef.current) {
@@ -170,7 +169,7 @@ export default function TabRhythmRumble({ gamepadIndex }) {
     resetGamepadVibration(dspParamsRef.current.gamepadIndex);
   }, []);
 
-  // Dọn dẹp triệt để khi rời Tab 2
+  // Dọn dẹp tài nguyên khi rời Tab 2
   useEffect(() => {
     return () => {
       cleanupAudioSources(true);
@@ -183,7 +182,6 @@ export default function TabRhythmRumble({ gamepadIndex }) {
     };
   }, [cleanupAudioSources]);
 
-  // Chuyển sub-tab nguồn âm thanh
   const handleSwitchSource = (mode) => {
     if (mode === sourceMode) return;
     setStatusError('');
@@ -191,7 +189,7 @@ export default function TabRhythmRumble({ gamepadIndex }) {
     setSourceMode(mode);
   };
 
-  // Nạp file nhạc từ máy
+  // Nguồn 1: Nạp file nhạc từ máy
   const loadAudioFile = async (file) => {
     if (!file) return;
     setStatusError('');
@@ -210,7 +208,6 @@ export default function TabRhythmRumble({ gamepadIndex }) {
       audioEl.src = url;
       audioEl.volume = volume;
 
-      // Chỉ tạo MediaElementSource 1 lần duy nhất cho thẻ <audio>
       if (!fileSourceRef.current) {
         const srcNode = ctx.createMediaElementSource(audioEl);
         srcNode.connect(analyser);
@@ -236,7 +233,7 @@ export default function TabRhythmRumble({ gamepadIndex }) {
 
   const togglePlayPause = async () => {
     const audioEl = audioElRef.current;
-    if (!audioEl || !audioEl.src) return;
+    if (!audioEl || !hasAudioFile) return;
     await ensureAudioEngine();
 
     if (audioEl.paused) {
@@ -263,7 +260,7 @@ export default function TabRhythmRumble({ gamepadIndex }) {
     audioEl.currentTime = Number(e.target.value);
   };
 
-  // Nguồn 2: Bắt âm thanh Tab trình duyệt
+  // Nguồn 2: Thu âm thanh Tab trình duyệt (tự động giải phóng track video)
   const handleStartTabAudio = async () => {
     setStatusError('');
     cleanupAudioSources(true);
@@ -292,11 +289,10 @@ export default function TabRhythmRumble({ gamepadIndex }) {
       }
 
       const { ctx, analyser } = await ensureAudioEngine();
-      // Ngắt kết nối ra loa mặc định khi thu Tab/Mic để tránh vọng âm (feedback)
       try {
         analyser.disconnect(ctx.destination);
       } catch {
-        // Không sao nếu chưa kết nối
+        // Không phát lại ra loa để tránh vọng âm
       }
 
       const source = ctx.createMediaStreamSource(stream);
@@ -354,14 +350,13 @@ export default function TabRhythmRumble({ gamepadIndex }) {
   };
 
   const applyPreset = (presetKey) => {
-    const p = RHYTHM_PRESETS[presetKey];
+    const p = BASS_PRESETS[presetKey];
     if (!p) return;
     setActivePreset(presetKey);
     setIsRumblePaused(false);
+    setBassCutoff(p.bassCutoff);
     setBassThreshold(p.bassThreshold);
     setBassGain(p.bassGain);
-    setTrebleThreshold(p.trebleThreshold);
-    setTrebleGain(p.trebleGain);
   };
 
   const handlePauseRumblePreset = () => {
@@ -370,7 +365,7 @@ export default function TabRhythmRumble({ gamepadIndex }) {
     resetGamepadVibration(gamepadIndex);
   };
 
-  // Vòng lặp 60fps: Phân tích FFT + Vẽ Visualizer + Kích hoạt Dual-Rumble
+  // Vòng lặp 60fps: Chỉ tách dải Bass (20Hz - bassCutoff), bỏ qua Mid/Treble
   useEffect(() => {
     let rafId = null;
     let freqData = null;
@@ -380,10 +375,10 @@ export default function TabRhythmRumble({ gamepadIndex }) {
       const ctx = audioCtxRef.current;
       const canvas = spectrumCanvasRef.current;
 
-      let strongMag = 0;
-      let weakMag = 0;
+      let intensity = 0;
+      let bassValue = 0;
 
-      // Cập nhật thanh tua thời gian cho File nhạc qua DOM ref (không dùng useState)
+      // Cập nhật thanh tua thời gian cho File nhạc qua DOM ref
       const audioEl = audioElRef.current;
       if (audioEl && Number.isFinite(audioEl.duration)) {
         if (seekBarRef.current) {
@@ -405,55 +400,49 @@ export default function TabRhythmRumble({ gamepadIndex }) {
         }
         analyser.getByteFrequencyData(freqData);
 
+        const params = dspParamsRef.current;
         const sampleRate = ctx.sampleRate || 48000;
-        const binHz = sampleRate / analyser.fftSize;
+        const binHz = sampleRate / analyser.fftSize; // ~93.75Hz ở 48kHz hoặc ~86.1Hz ở 44.1kHz
 
-        // Dải trầm (Bass: ~20Hz - 140Hz) -> Motor Trái (Strong)
-        const bassStart = Math.max(1, Math.floor(20 / binHz));
-        const bassEnd = Math.min(binCount - 1, Math.ceil(140 / binHz));
+        // 1. Tính biên độ trung bình CHỈ trong vùng bin từ 20Hz đến bassCutoff (mặc định 140Hz)
+        // Bỏ qua hoàn toàn dải Mid & Treble (> bassCutoff) để vocal/hi-hat không gây rung rì rì
+        const bassStartBin = Math.max(0, Math.floor(20 / binHz));
+        const bassEndBin = Math.min(binCount - 1, Math.max(bassStartBin, Math.floor(params.bassCutoff / binHz)));
+
         let bassSum = 0;
-        for (let i = bassStart; i <= bassEnd; i++) {
+        for (let i = bassStartBin; i <= bassEndBin; i++) {
           bassSum += freqData[i];
         }
-        const bassNorm = bassSum / (Math.max(1, bassEnd - bassStart + 1) * 255);
+        bassValue = bassSum / (Math.max(1, bassEndBin - bassStartBin + 1) * 255);
 
-        // Dải trung/cao (Mid/Treble: ~150Hz - 2000Hz) -> Motor Phải (Weak)
-        const trebleStart = Math.max(bassEnd + 1, Math.floor(150 / binHz));
-        const trebleEnd = Math.min(binCount - 1, Math.ceil(2000 / binHz));
-        let trebleSum = 0;
-        for (let i = trebleStart; i <= trebleEnd; i++) {
-          trebleSum += freqData[i];
-        }
-        const trebleNorm = trebleSum / (Math.max(1, trebleEnd - trebleStart + 1) * 255);
+        // 2. Bộ lọc ngưỡng (Bass Noise Gate) + 3. Đường cong phản hồi dứt khoát
+        const threshold = params.bassThreshold / 100;
+        const gain = params.bassGain / 100;
 
-        const params = dspParamsRef.current;
-        const bassThresh = params.bassThreshold / 100;
-        const trebleThresh = params.trebleThreshold / 100;
-        const bGain = params.bassGain / 100;
-        const tGain = params.trebleGain / 100;
-
-        // Bộ lọc ngưỡng (Noise Gate) + Đường cong lũy thừa để giật dứt khoát theo trống
-        if (bassNorm > bassThresh) {
-          strongMag = Math.min(1, Math.pow(bassNorm, 1.8) * bGain);
-        }
-        if (trebleNorm > trebleThresh) {
-          weakMag = Math.min(1, Math.pow(trebleNorm, 1.8) * tGain);
+        if (bassValue < threshold) {
+          intensity = 0;
+        } else {
+          const normalizedAboveGate = (bassValue - threshold) / Math.max(0.05, 1 - threshold);
+          intensity = Math.min(1, Math.pow(normalizedAboveGate, 1.8) * gain);
         }
 
-        // Gửi lệnh rung Dual-Rumble nếu không tạm dừng rung
-        if (!params.isRumblePaused && (strongMag > 0.01 || weakMag > 0.01)) {
+        // 4. Điều khiển Motor chuyên biệt cho Bass:
+        // - Motor Trái (strongMagnitude) nhận toàn bộ lực đánh Bass
+        // - Motor Phải (weakMagnitude) mặc định = 0 để triệt tiêu rung rè tần số cao
+        //   (trừ khi người dùng bật công tắc Cộng hưởng Motor Phải)
+        if (!params.isRumblePaused && intensity > 0.01) {
           const gp = getActiveGamepad(params.gamepadIndex);
           if (gp) {
             triggerDualRumble(gp, {
               startDelay: 0,
               duration: 50,
-              strongMagnitude: strongMag,
-              weakMagnitude: weakMag,
+              strongMagnitude: intensity,
+              weakMagnitude: params.dualBassBoost ? intensity * 0.6 : 0,
             });
           }
         }
 
-        // Vẽ phổ tần số lên Canvas 60fps
+        // Vẽ phổ tần số 60fps: Tô sáng vùng Bass (#D9B382), làm mờ vùng Mid/Treble bị loại bỏ
         if (canvas) {
           const cCtx = canvas.getContext('2d');
           const dpr = window.devicePixelRatio || 1;
@@ -469,39 +458,58 @@ export default function TabRhythmRumble({ gamepadIndex }) {
           const h = canvas.height;
           cCtx.clearRect(0, 0, w, h);
 
-          // Chỉ vẽ tới ~48 bins (~4.5kHz) để dải Bass & Mid/Treble hiển thị rõ nét
-          const displayBins = Math.min(binCount, 48);
+          // Hiển thị 36 bins đầu (~3.3kHz) để dải Bass 20-180Hz hiện rõ nét
+          const displayBins = Math.min(binCount, 36);
           const barW = w / displayBins;
+          const cutoffX = (bassEndBin + 1) * barW;
+
+          // Tô nền vùng Bass đang hoạt động
+          cCtx.fillStyle = 'rgba(217, 179, 130, 0.07)';
+          cCtx.fillRect(0, 0, cutoffX, h);
 
           for (let i = 0; i < displayBins; i++) {
             const val = freqData[i] / 255;
-            const barH = val * (h - 12 * dpr);
+            const barH = val * (h - 18 * dpr);
             const x = i * barW;
             const y = h - barH;
 
-            const isBass = i <= bassEnd;
-            const isTreble = i >= trebleStart && i <= trebleEnd;
-
-            cCtx.fillStyle = isBass
+            const isBassActive = i >= bassStartBin && i <= bassEndBin;
+            cCtx.fillStyle = isBassActive
               ? '#D9B382'
-              : isTreble
-                ? '#38BDF8'
-                : '#334155';
-            cCtx.fillRect(x + 1 * dpr, y, Math.max(2 * dpr, barW - 2 * dpr), barH);
+              : 'rgba(100, 116, 139, 0.24)';
+            cCtx.fillRect(x + 1.5 * dpr, y, Math.max(2 * dpr, barW - 3 * dpr), barH);
           }
+
+          // Vạch giới hạn tần số cắt Bass
+          cCtx.beginPath();
+          cCtx.moveTo(cutoffX, 0);
+          cCtx.lineTo(cutoffX, h);
+          cCtx.strokeStyle = '#D9B382';
+          cCtx.lineWidth = 1.5 * dpr;
+          cCtx.setLineDash([4 * dpr, 4 * dpr]);
+          cCtx.stroke();
+          cCtx.setLineDash([]);
+
+          // Nhãn tần số cắt trên Canvas
+          cCtx.fillStyle = '#D9B382';
+          cCtx.font = `600 ${11 * dpr}px "JetBrains Mono", monospace`;
+          cCtx.fillText(`Cắt Bass: ${params.bassCutoff}Hz`, cutoffX + 6 * dpr, 15 * dpr);
+
+          cCtx.fillStyle = 'rgba(148, 163, 184, 0.55)';
+          cCtx.font = `500 ${10 * dpr}px "Inter", sans-serif`;
+          cCtx.fillText('Mid / Treble (Đã loại bỏ)', cutoffX + 6 * dpr, 30 * dpr);
         }
       } else if (canvas) {
         const cCtx = canvas.getContext('2d');
         cCtx.clearRect(0, 0, canvas.width, canvas.height);
       }
 
-      // Cập nhật 2 thanh VU Meter trực tiếp qua DOM ref
-      const sPct = Math.round(strongMag * 100);
-      const wPct = Math.round(weakMag * 100);
+      // Cập nhật Bass Rumble VU Meter (Motor Trái 0-100%) qua DOM ref
+      const sPct = Math.round(intensity * 100);
+      const bPct = Math.round(bassValue * 100);
       if (strongVuBarRef.current) strongVuBarRef.current.style.height = `${sPct}%`;
       if (strongVuTextRef.current) strongVuTextRef.current.textContent = `${sPct}%`;
-      if (weakVuBarRef.current) weakVuBarRef.current.style.height = `${wPct}%`;
-      if (weakVuTextRef.current) weakVuTextRef.current.textContent = `${wPct}%`;
+      if (bassRawTextRef.current) bassRawTextRef.current.textContent = `Bass thô: ${bPct}%`;
 
       rafId = requestAnimationFrame(renderLoop);
     };
@@ -514,7 +522,6 @@ export default function TabRhythmRumble({ gamepadIndex }) {
 
   return (
     <div className="space-y-6">
-      {/* Audio element ẩn dùng chung cho Nguồn 1 */}
       <audio
         ref={audioElRef}
         onEnded={() => {
@@ -523,7 +530,7 @@ export default function TabRhythmRumble({ gamepadIndex }) {
         }}
       />
 
-      {/* Hàng 1: Chọn nguồn âm thanh (3 Sub-tabs) */}
+      {/* Hàng 1: 3 Sub-tabs nguồn đầu vào âm thanh */}
       <div className="rounded-2xl border border-[#232B38] bg-[#151A23] p-5">
         <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
           <div className="flex flex-wrap gap-2">
@@ -563,7 +570,7 @@ export default function TabRhythmRumble({ gamepadIndex }) {
               }`}
             >
               <Mic className="h-4 w-4" />
-              <span>Micro (Loa ngoài)</span>
+              <span>Micro (Thu âm loa ngoài)</span>
             </button>
           </div>
 
@@ -585,7 +592,7 @@ export default function TabRhythmRumble({ gamepadIndex }) {
           </div>
         )}
 
-        {/* Nội dung Sub-tab 1: File nhạc */}
+        {/* Nguồn 1: File nhạc từ máy */}
         {sourceMode === 'file' && (
           <div className="space-y-4">
             <label
@@ -611,7 +618,7 @@ export default function TabRhythmRumble({ gamepadIndex }) {
                 Chọn hoặc kéo-thả tệp nhạc (.mp3, .wav, .ogg, .flac)
               </span>
               <span className="mt-1 font-mono text-[11px] text-slate-400">
-                Đang chọn: {trackName}
+                Bài hát: {trackName}
               </span>
               <input
                 type="file"
@@ -624,7 +631,6 @@ export default function TabRhythmRumble({ gamepadIndex }) {
               />
             </label>
 
-            {/* Trình phát đầy đủ */}
             <div className="flex flex-wrap items-center gap-4 rounded-xl border border-[#232B38] bg-[#0B0E14] px-4 py-3">
               <button
                 type="button"
@@ -675,7 +681,7 @@ export default function TabRhythmRumble({ gamepadIndex }) {
           </div>
         )}
 
-        {/* Nội dung Sub-tab 2: Tab trình duyệt */}
+        {/* Nguồn 2: Âm thanh Tab trình duyệt */}
         {sourceMode === 'tab' && (
           <div className="flex flex-col gap-3 rounded-xl border border-[#232B38] bg-[#0B0E14]/70 p-4 sm:flex-row sm:items-center sm:justify-between">
             <div className="flex items-start gap-2.5 text-xs text-slate-300">
@@ -700,12 +706,12 @@ export default function TabRhythmRumble({ gamepadIndex }) {
           </div>
         )}
 
-        {/* Nội dung Sub-tab 3: Micro */}
+        {/* Nguồn 3: Micro */}
         {sourceMode === 'mic' && (
           <div className="flex flex-col gap-3 rounded-xl border border-[#232B38] bg-[#0B0E14]/70 p-4 sm:flex-row sm:items-center sm:justify-between">
             <p className="text-xs text-slate-300">
-              Thu âm thanh trực tiếp từ loa ngoài qua Micro để tay cầm rung theo nhịp nhạc
-              môi trường xung quanh.
+              Thu âm thanh trực tiếp từ loa ngoài qua Micro để tay cầm bắt nhịp trống
+              Bass từ môi trường xung quanh.
             </p>
             <button
               type="button"
@@ -719,86 +725,77 @@ export default function TabRhythmRumble({ gamepadIndex }) {
         )}
       </div>
 
-      {/* Hàng 2: Visualizer sóng âm 60fps & 2 VU Meter Motor Trái / Phải */}
+      {/* Hàng 2: Visualizer Bass 60fps & Bass Rumble VU Meter */}
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
-        <div className="rounded-2xl border border-[#232B38] bg-[#151A23] p-5 lg:col-span-8">
-          <div className="mb-3 flex items-center justify-between">
+        <div className="rounded-2xl border border-[#232B38] bg-[#151A23] p-5 lg:col-span-9">
+          <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
             <h2 className="text-sm font-semibold uppercase tracking-wider text-slate-200">
-              Phổ tần số thời gian thực (FFT 512)
+              Phổ tần số Bass-Only (20Hz – {bassCutoff}Hz)
             </h2>
-            <div className="flex items-center gap-3 text-[11px]">
-              <span className="flex items-center gap-1 text-[#D9B382]">
-                <span className="h-2 w-2 rounded-full bg-[#D9B382]" /> Bass (20–140Hz)
+            <div className="flex items-center gap-4 text-[11px]">
+              <span className="flex items-center gap-1.5 text-[#D9B382]">
+                <span className="h-2.5 w-2.5 rounded-sm bg-[#D9B382]" />
+                Bass kích hoạt rung
               </span>
-              <span className="flex items-center gap-1 text-sky-400">
-                <span className="h-2 w-2 rounded-full bg-sky-400" /> Mid/Treble
-                (150–2kHz)
+              <span className="flex items-center gap-1.5 text-slate-500">
+                <span className="h-2.5 w-2.5 rounded-sm bg-slate-600/40" />
+                Mid / Treble bị loại bỏ
               </span>
             </div>
           </div>
           <canvas
             ref={spectrumCanvasRef}
-            className="h-48 w-full rounded-xl border border-[#232B38] bg-[#0B0E14]"
+            className="h-52 w-full rounded-xl border border-[#232B38] bg-[#0B0E14]"
           />
         </div>
 
-        {/* VU Meter 2 Motor */}
-        <div className="rounded-2xl border border-[#232B38] bg-[#151A23] p-5 lg:col-span-4">
-          <h2 className="mb-3 text-sm font-semibold uppercase tracking-wider text-slate-200">
-            Cường độ Motor Rung (VU Meter)
-          </h2>
-          <div className="grid h-48 grid-cols-2 gap-4">
-            {/* Motor Trái (Strong) */}
-            <div className="flex flex-col items-center rounded-xl border border-[#232B38] bg-[#0B0E14] p-3">
-              <div className="relative flex w-10 flex-1 items-end overflow-hidden rounded-lg bg-[#151A23]">
-                <div
-                  ref={strongVuBarRef}
-                  style={{ height: '0%' }}
-                  className="w-full rounded-t bg-gradient-to-t from-[#A68459] to-[#D9B382]"
-                />
-              </div>
-              <span
-                ref={strongVuTextRef}
-                className="mt-2 font-mono text-xs font-bold text-[#D9B382]"
-              >
-                0%
-              </span>
-              <span className="text-[11px] text-slate-400">Trái (Strong)</span>
-            </div>
+        {/* Bass Rumble VU Meter (Motor Trái) */}
+        <div className="rounded-2xl border border-[#232B38] bg-[#151A23] p-5 lg:col-span-3">
+          <div className="mb-3 flex items-center justify-between">
+            <h2 className="text-sm font-semibold uppercase tracking-wider text-slate-200">
+              Bass VU Meter
+            </h2>
+            <span className="rounded bg-[#0B0E14] px-2 py-0.5 font-mono text-[10px] text-[#D9B382]">
+              Motor Trái
+            </span>
+          </div>
 
-            {/* Motor Phải (Weak) */}
-            <div className="flex flex-col items-center rounded-xl border border-[#232B38] bg-[#0B0E14] p-3">
-              <div className="relative flex w-10 flex-1 items-end overflow-hidden rounded-lg bg-[#151A23]">
-                <div
-                  ref={weakVuBarRef}
-                  style={{ height: '0%' }}
-                  className="w-full rounded-t bg-gradient-to-t from-sky-600 to-sky-400"
-                />
-              </div>
-              <span
-                ref={weakVuTextRef}
-                className="mt-2 font-mono text-xs font-bold text-sky-400"
-              >
-                0%
-              </span>
-              <span className="text-[11px] text-slate-400">Phải (Weak)</span>
+          <div className="flex h-52 flex-col items-center rounded-xl border border-[#232B38] bg-[#0B0E14] p-3">
+            <div className="relative flex w-14 flex-1 items-end overflow-hidden rounded-lg bg-[#151A23]">
+              <div
+                ref={strongVuBarRef}
+                style={{ height: '0%' }}
+                className="w-full rounded-t bg-gradient-to-t from-[#A68459] to-[#D9B382]"
+              />
             </div>
+            <span
+              ref={strongVuTextRef}
+              className="mt-2 font-mono text-base font-bold text-[#D9B382]"
+            >
+              0%
+            </span>
+            <span
+              ref={bassRawTextRef}
+              className="font-mono text-[11px] text-slate-400"
+            >
+              Bass thô: 0%
+            </span>
           </div>
         </div>
       </div>
 
-      {/* Hàng 3: Preset thể loại nhạc & 4 thanh trượt tinh chỉnh */}
+      {/* Hàng 3: Preset nhanh 1-click & 4 Bộ điều khiển tinh chỉnh */}
       <div className="rounded-2xl border border-[#232B38] bg-[#151A23] p-5">
-        <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
+        <div className="mb-5 flex flex-wrap items-center justify-between gap-3">
           <div className="flex items-center gap-2">
             <Sliders className="h-4 w-4 text-[#D9B382]" />
             <h2 className="text-sm font-semibold uppercase tracking-wider text-slate-200">
-              Preset thể loại & Tinh chỉnh bộ lọc ngưỡng
+              Preset Bass nhanh & Bộ tinh chỉnh thời gian thực
             </h2>
           </div>
 
           <div className="flex flex-wrap gap-2">
-            {Object.values(RHYTHM_PRESETS).map((preset) => (
+            {Object.values(BASS_PRESETS).map((preset) => (
               <button
                 key={preset.id}
                 type="button"
@@ -829,12 +826,13 @@ export default function TabRhythmRumble({ gamepadIndex }) {
           </div>
         </div>
 
-        {/* 4 Sliders */}
+        {/* 4 Bộ điều khiển tinh chỉnh */}
         <div className="grid grid-cols-1 gap-5 md:grid-cols-2">
+          {/* 1. Ngưỡng kích hoạt Bass */}
           <div className="rounded-xl border border-[#232B38] bg-[#0B0E14]/60 p-4">
             <div className="mb-2 flex items-center justify-between text-xs">
-              <span className="font-medium text-slate-300">
-                Ngưỡng kích hoạt Bass (Noise Gate)
+              <span className="font-medium text-slate-200">
+                Ngưỡng kích hoạt Bass (Bass Threshold)
               </span>
               <span className="font-mono font-bold text-[#D9B382]">{bassThreshold}%</span>
             </div>
@@ -849,12 +847,18 @@ export default function TabRhythmRumble({ gamepadIndex }) {
               }}
               className="dune-slider w-full"
             />
+            <div className="mt-1.5 flex justify-between font-mono text-[10px] text-slate-500">
+              <span>0% (Nhạy tối đa)</span>
+              <span>45%</span>
+              <span>90% (Chỉ đỉnh trống)</span>
+            </div>
           </div>
 
+          {/* 2. Độ mạnh lực đánh Bass */}
           <div className="rounded-xl border border-[#232B38] bg-[#0B0E14]/60 p-4">
             <div className="mb-2 flex items-center justify-between text-xs">
-              <span className="font-medium text-slate-300">
-                Độ mạnh Bass / Strong Gain
+              <span className="font-medium text-slate-200">
+                Độ mạnh lực đánh Bass (Bass Gain)
               </span>
               <span className="font-mono font-bold text-[#D9B382]">{bassGain}%</span>
             </div>
@@ -869,46 +873,73 @@ export default function TabRhythmRumble({ gamepadIndex }) {
               }}
               className="dune-slider w-full"
             />
+            <div className="mt-1.5 flex justify-between font-mono text-[10px] text-slate-500">
+              <span>0%</span>
+              <span>130%</span>
+              <span>200% (Đánh cực mạnh)</span>
+            </div>
           </div>
 
+          {/* 3. Tần số cắt Bass tối đa */}
           <div className="rounded-xl border border-[#232B38] bg-[#0B0E14]/60 p-4">
             <div className="mb-2 flex items-center justify-between text-xs">
-              <span className="font-medium text-slate-300">
-                Ngưỡng kích hoạt Treble (Noise Gate)
+              <span className="font-medium text-slate-200">
+                Tần số cắt Bass tối đa (Bass Cutoff)
               </span>
-              <span className="font-mono font-bold text-sky-400">{trebleThreshold}%</span>
+              <span className="font-mono font-bold text-[#D9B382]">{bassCutoff} Hz</span>
             </div>
             <input
               type="range"
-              min={0}
-              max={90}
-              value={trebleThreshold}
+              min={80}
+              max={180}
+              step={5}
+              value={bassCutoff}
               onChange={(e) => {
                 setActivePreset('custom');
-                setTrebleThreshold(Number(e.target.value));
+                setBassCutoff(Number(e.target.value));
               }}
               className="dune-slider w-full"
             />
+            <div className="mt-1.5 flex justify-between font-mono text-[10px] text-slate-500">
+              <span>80Hz (Siêu trầm)</span>
+              <span>140Hz</span>
+              <span>180Hz (Bass rộng)</span>
+            </div>
           </div>
 
-          <div className="rounded-xl border border-[#232B38] bg-[#0B0E14]/60 p-4">
-            <div className="mb-2 flex items-center justify-between text-xs">
-              <span className="font-medium text-slate-300">
-                Độ mạnh Treble / Weak Gain
-              </span>
-              <span className="font-mono font-bold text-sky-400">{trebleGain}%</span>
+          {/* 4. Công tắc Cộng hưởng Motor Phải */}
+          <div className="flex items-center justify-between gap-4 rounded-xl border border-[#232B38] bg-[#0B0E14]/60 p-4">
+            <div className="space-y-1">
+              <div className="flex items-center gap-1.5 text-xs font-semibold text-slate-200">
+                <Zap className="h-3.5 w-3.5 text-[#D9B382]" />
+                <span>Cộng hưởng thêm Motor Phải theo nhịp Bass</span>
+              </div>
+              <p className="text-[11px] text-slate-400">
+                {dualBassBoost
+                  ? 'Đang bật: weakMagnitude = 60% lực Bass để tăng độ đầm tối đa'
+                  : 'Đang tắt: weakMagnitude = 0 (triệt tiêu rung rè tần số cao)'}
+              </p>
             </div>
-            <input
-              type="range"
-              min={0}
-              max={200}
-              value={trebleGain}
-              onChange={(e) => {
-                setActivePreset('custom');
-                setTrebleGain(Number(e.target.value));
-              }}
-              className="dune-slider w-full"
-            />
+
+            <button
+              type="button"
+              role="switch"
+              aria-checked={dualBassBoost}
+              onClick={() => setDualBassBoost((prev) => !prev)}
+              className={`relative inline-flex h-7 w-12 shrink-0 cursor-pointer items-center rounded-full border transition-colors ${
+                dualBassBoost
+                  ? 'border-[#D9B382] bg-[#D9B382]'
+                  : 'border-[#2E384B] bg-[#151A23]'
+              }`}
+            >
+              <span
+                className={`inline-block h-5 w-5 transform rounded-full transition-transform ${
+                  dualBassBoost
+                    ? 'translate-x-6 bg-[#0B0E14]'
+                    : 'translate-x-1 bg-slate-400'
+                }`}
+              />
+            </button>
           </div>
         </div>
       </div>
